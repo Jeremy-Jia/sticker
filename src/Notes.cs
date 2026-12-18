@@ -1,25 +1,29 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Serialization;
-using System.Runtime.Serialization.Json;
 using System.Text;
 using System.Threading;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
 
 [assembly: AssemblyTitle("桌面便签")]
 [assembly: AssemblyProduct("桌面便签")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 namespace DeskNotes
 {
     [DataContract]
     internal sealed class Note
     {
+        internal const int MaxTransparency = 90;
+
         [DataMember] public string Text = "";
         [DataMember] public string Name = "";
         [DataMember] public string Tint = "#C8EB98";
@@ -29,6 +33,7 @@ namespace DeskNotes
         [DataMember] public bool Markdown;
         [DataMember] public bool Preview;
         [DataMember] public double Font = 16;
+        [DataMember(EmitDefaultValue = false)] public int Transparency;
         [DataMember] public double X = double.NaN, Y = double.NaN, Width = 454, Height = 313;
 
         internal string Title
@@ -67,6 +72,12 @@ namespace DeskNotes
             Font = 16;
             Pinned = true;
         }
+
+        [OnDeserialized]
+        private void Validate(StreamingContext context)
+        {
+            Transparency = Math.Max(0, Math.Min(MaxTransparency, Transparency));
+        }
     }
 
     [DataContract]
@@ -77,25 +88,38 @@ namespace DeskNotes
 
     internal sealed class NotesApp : Application
     {
-        private readonly string file;
-        private readonly Notebook notebook;
+        private readonly string localDirectory;
+        private NoteStorage storage;
+        private Notebook notebook;
         private readonly Dictionary<Note, NoteWindow> windows = new Dictionary<Note, NoteWindow>();
         private readonly DispatcherTimer saveTimer;
         private readonly LibraryWindow library;
         private bool exiting;
         private bool dirty;
         internal List<Note> Notes { get { return notebook.Notes; } }
+        internal string WorkspaceError { get; private set; }
 
         internal NotesApp(string dataDirectory, string[] files)
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            file = Path.Combine(dataDirectory, "notes.json");
-            notebook = Load(file);
+            localDirectory = Path.GetFullPath(dataDirectory);
+            storage = new NoteStorage(localDirectory);
+            bool firstRun = false;
+            try {
+                var preferred = NoteStorage.ReadDirectoryPreference(localDirectory);
+                storage = new NoteStorage(preferred);
+                notebook = storage.Load(allowEmpty: SameDirectory(preferred, localDirectory));
+                firstRun = notebook == null;
+            }
+            catch (Exception error) when (NoteStorage.IsFileError(error)) {
+                WorkspaceError = error.Message;
+            }
+            if (notebook == null) notebook = new Notebook();
             saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
             saveTimer.Tick += delegate { saveTimer.Stop(); Save(library); };
             library = new LibraryWindow(this);
             MainWindow = library;
-            if (files.Length == 0 && notebook.Notes.Count == 0 && !File.Exists(file)) {
+            if (files.Length == 0 && firstRun) {
                 var note = new Note();
                 notebook.Notes.Add(note);
                 Changed();
@@ -103,40 +127,25 @@ namespace DeskNotes
             Startup += delegate {
                 ShowLibrary();
                 foreach (var note in Notes.Where(note => note.Visible).ToArray()) ShowNote(note, false);
-                ImportArguments(files);
+                if (WorkspaceError == null) ImportArguments(files);
             };
             SessionEnding += delegate { Save(library); };
         }
 
-        private static Notebook Load(string file)
+        private static bool SameDirectory(string left, string right)
         {
-            foreach (var candidate in new[] { file, file + ".bak" }) {
-                try {
-                    using (var stream = File.OpenRead(candidate))
-                        return (Notebook)new DataContractJsonSerializer(typeof(Notebook)).ReadObject(stream);
-                }
-                catch (IOException) { }
-                catch (SerializationException) { }
-            }
-            return new Notebook();
+            return string.Equals(left.TrimEnd('\\', '/'), right.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
         }
 
         private bool Save(Window owner)
         {
             if (!dirty) return true;
             try {
-                Directory.CreateDirectory(Path.GetDirectoryName(file));
-                var temporary = file + ".tmp";
-                using (var stream = File.Create(temporary)) {
-                    new DataContractJsonSerializer(typeof(Notebook)).WriteObject(stream, notebook);
-                    stream.Flush(true);
-                }
-                if (File.Exists(file)) File.Replace(temporary, file, file + ".bak");
-                else File.Move(temporary, file);
+                storage.Save(notebook);
                 dirty = false;
                 return true;
             }
-            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is SerializationException) {
+            catch (Exception error) when (NoteStorage.IsFileError(error)) {
                 if (owner == null || !owner.IsVisible)
                     MessageBox.Show("无法保存便签。\n" + error.Message, "桌面便签", MessageBoxButton.OK, MessageBoxImage.Error);
                 else Error(owner, "无法保存便签。", error);
@@ -169,6 +178,7 @@ namespace DeskNotes
 
         internal void Create(Window owner, string path = null)
         {
+            if (WorkspaceError != null) return;
             var note = new Note();
             if (path != null) {
                 try {
@@ -186,6 +196,7 @@ namespace DeskNotes
             }
             Notes.Add(note);
             ShowNote(note, true);
+            Changed();
         }
 
         private void ImportArguments(string[] files)
@@ -195,9 +206,99 @@ namespace DeskNotes
 
         internal void Import(Window owner)
         {
+            if (WorkspaceError != null) return;
             var dialog = new Microsoft.Win32.OpenFileDialog { Title = "打开为便签", Multiselect = true,
                 Filter = "TXT 和 Markdown|*.txt;*.md;*.markdown|所有文件|*.*" };
             if (dialog.ShowDialog(owner) == true) foreach (var path in dialog.FileNames) Create(owner, path);
+        }
+
+        internal void OpenDataDirectory(Window owner)
+        {
+            if (!Save(owner)) return;
+            try {
+                if (WorkspaceError == null) Directory.CreateDirectory(storage.DirectoryPath);
+                Process.Start(new ProcessStartInfo(storage.DirectoryPath) { UseShellExecute = true });
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is Win32Exception) {
+                Error(owner, "无法打开工作目录。", error);
+            }
+        }
+
+        internal void ChooseDataDirectory(Window owner)
+        {
+            var dialog = new Window { Title = "设置工作目录", Owner = owner, ShowInTaskbar = false,
+                Width = 500, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner, FontFamily = UI.Font, Background = UI.Shell };
+            var body = new Grid { Margin = new Thickness(15) };
+            UI.Rows(body, 24, 37, 37);
+            body.ColumnDefinitions.Add(new ColumnDefinition());
+            UI.AutoColumns(body, 1);
+            var label = UI.Text("便签工作目录", 13, UI.Ink, true);
+            UI.Put(body, label, 0);
+            var path = new TextBox { Text = storage.DirectoryPath, FontSize = 13, Padding = new Thickness(6, 0, 6, 0),
+                VerticalContentAlignment = VerticalAlignment.Center, Height = 30, Background = UI.Card, Foreground = UI.Ink,
+                BorderBrush = UI.Line, CaretBrush = UI.Ink };
+            UI.Name(path, "工作目录路径");
+            UI.Put(body, path, 1);
+            var browse = UI.Button("浏览…", "浏览工作目录", () => {
+                using (var picker = new System.Windows.Forms.FolderBrowserDialog {
+                    Description = "选择便签工作目录", SelectedPath = storage.DirectoryPath, ShowNewFolderButton = true }) {
+                    if (picker.ShowDialog(new UI.DialogOwner(dialog)) == System.Windows.Forms.DialogResult.OK) path.Text = picker.SelectedPath;
+                }
+            }, 65);
+            browse.Margin = new Thickness(7, 0, 0, 0);
+            browse.Background = UI.Card;
+            UI.Put(body, browse, 1, 1);
+            var defaults = UI.Button("使用默认目录", "使用默认工作目录", () => path.Text = localDirectory);
+            defaults.HorizontalAlignment = HorizontalAlignment.Left;
+            UI.Put(body, defaults, 2);
+            var save = UI.Button("确认", "确认工作目录", () => {
+                if (ChangeDataDirectory(dialog, path.Text)) dialog.DialogResult = true;
+            }, 65);
+            save.IsDefault = true;
+            save.Background = UI.Lime;
+            save.Foreground = UI.DarkInk;
+            save.Margin = new Thickness(7, 0, 0, 0);
+            UI.Put(body, save, 2, 1);
+            dialog.Content = body;
+            dialog.Loaded += delegate { path.Focus(); path.SelectAll(); };
+            dialog.ShowDialog();
+        }
+
+        private bool ChangeDataDirectory(Window owner, string directory)
+        {
+            NoteStorage destination;
+            Notebook next;
+            try {
+                directory = Environment.ExpandEnvironmentVariables(directory.Trim().Trim('"'));
+                var root = Path.GetPathRoot(directory);
+                if (root == null || root.Length < 3) throw new ArgumentException("请输入完整路径，例如 D:\\BaiduSyncdisk\\sticker。");
+                destination = new NoteStorage(directory);
+                bool same = SameDirectory(destination.DirectoryPath, storage.DirectoryPath);
+                if (WorkspaceError == null && same) return true;
+                if (!Save(owner)) return false;
+                bool retrying = WorkspaceError != null && same;
+                next = destination.Load(allowEmpty: !retrying);
+                if (next == null) {
+                    next = notebook;
+                    destination.Save(next, createOnly: true);
+                }
+                NoteStorage.SaveDirectoryPreference(localDirectory, destination.DirectoryPath);
+            }
+            catch (Exception error) when (NoteStorage.IsFileError(error)) {
+                Error(owner, "无法切换工作目录。", error);
+                return false;
+            }
+
+            saveTimer.Stop();
+            foreach (var window in windows.Values) window.CloseNote();
+            windows.Clear();
+            notebook = next;
+            storage = destination;
+            WorkspaceError = null;
+            foreach (var note in Notes.Where(note => note.Visible)) ShowNote(note, false);
+            library.Refresh();
+            return true;
         }
 
         internal void ShowNote(Note note, bool activate)
@@ -206,10 +307,11 @@ namespace DeskNotes
             if (!windows.TryGetValue(note, out window)) {
                 window = new NoteWindow(this, note, windows.Count, library);
                 windows.Add(note, window);
+                bool wasVisible = note.Visible;
                 note.Visible = true;
                 window.ShowActivated = activate;
                 window.Show();
-                Changed();
+                if (!wasVisible) Changed();
             }
             if (activate) {
                 if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;

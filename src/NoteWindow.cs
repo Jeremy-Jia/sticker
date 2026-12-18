@@ -36,6 +36,8 @@ namespace DeskNotes
             this.app = app;
             this.note = note;
             UI.Chrome(this, 7);
+            AllowsTransparency = true;
+            Opacity = 1 - note.Transparency / 100.0;
             MinWidth = 303;
             MinHeight = 169;
             var work = SystemParameters.WorkArea;
@@ -169,7 +171,8 @@ namespace DeskNotes
 
         private void RecordBounds()
         {
-            if (!IsLoaded || WindowState != WindowState.Normal) return;
+            if (!IsLoaded || WindowState != WindowState.Normal ||
+                (note.X == Left && note.Y == Top && note.Width == ActualWidth && note.Height == ActualHeight)) return;
             note.X = Left;
             note.Y = Top;
             note.Width = ActualWidth;
@@ -365,6 +368,7 @@ namespace DeskNotes
             stack.Children.Add(swatches);
             MenuAction(stack, "自定义颜色…", PickColor);
             MenuAction(stack, note.Light ? "切换为深色纸面" : "切换为浅色纸面", () => ChangeStyle(() => note.Light = !note.Light));
+            stack.Children.Add(TransparencyControl());
             stack.Children.Add(new Border { Height = 1, Background = UI.Line, Margin = new Thickness(3, 5, 3, 5) });
             MenuAction(stack, "重命名…", Rename);
             MenuAction(stack, "打开便签列表", app.ShowLibrary);
@@ -373,6 +377,30 @@ namespace DeskNotes
                 AllowsTransparency = true, StaysOpen = false, Child = new Border { Background = UI.Card, BorderBrush = UI.Line,
                     BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Child = stack } };
             menu.IsOpen = true;
+        }
+
+        private Grid TransparencyControl()
+        {
+            var settings = new Grid { Margin = new Thickness(7, 6, 7, 0) };
+            UI.Rows(settings, 21, 25);
+            UI.Put(settings, UI.Text("透明度", 12, UI.Muted, true), 0);
+            var percent = UI.Text(note.Transparency + "%", 13, UI.Lime, true);
+            percent.HorizontalAlignment = HorizontalAlignment.Right;
+            UI.Put(settings, percent, 0);
+            var slider = new Slider { Minimum = 0, Maximum = Note.MaxTransparency, Value = note.Transparency,
+                TickFrequency = 1, SmallChange = 1, LargeChange = 10, IsSnapToTickEnabled = true,
+                IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center };
+            UI.Name(slider, "便签透明度");
+            slider.ValueChanged += delegate {
+                int value = (int)Math.Round(slider.Value);
+                if (value == note.Transparency) return;
+                note.Transparency = value;
+                Opacity = 1 - value / 100.0;
+                percent.Text = value + "%";
+                app.Changed(false);
+            };
+            UI.Put(settings, slider, 1);
+            return settings;
         }
 
         private void MenuAction(Panel stack, string caption, Action action)
@@ -395,15 +423,9 @@ namespace DeskNotes
         {
             using (var dialog = new System.Windows.Forms.ColorDialog { FullOpen = true,
                 Color = System.Drawing.Color.FromArgb(note.Color.R, note.Color.G, note.Color.B) }) {
-                if (dialog.ShowDialog(new DialogOwner(this)) == System.Windows.Forms.DialogResult.OK)
+                if (dialog.ShowDialog(new UI.DialogOwner(this)) == System.Windows.Forms.DialogResult.OK)
                     ChangeStyle(() => note.Tint = string.Format("#{0:X2}{1:X2}{2:X2}", dialog.Color.R, dialog.Color.G, dialog.Color.B));
             }
-        }
-
-        private sealed class DialogOwner : System.Windows.Forms.IWin32Window
-        {
-            internal DialogOwner(Window owner) { Handle = new WindowInteropHelper(owner).Handle; }
-            public IntPtr Handle { get; private set; }
         }
 
         private void Rename()

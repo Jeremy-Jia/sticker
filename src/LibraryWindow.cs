@@ -17,7 +17,7 @@ namespace DeskNotes
         private readonly StackPanel entries = new StackPanel();
         private readonly Dictionary<Note, Entry> rows = new Dictionary<Note, Entry>();
         private readonly TextBlock count, status, empty;
-        private readonly Button showAll, hideAll, exportMarkdown, exportPdf;
+        private readonly Button newNote, showAll, hideAll, exportMarkdown, exportPdf;
         private Popup menu;
         private bool canClose, exporting;
         internal bool IsExporting { get { return exporting; } }
@@ -50,7 +50,7 @@ namespace DeskNotes
                 Width = 35, Height = 35, Margin = new Thickness(17, 0, 11, 0), Child = UI.Icon("list", UI.DarkInk, 20) };
             UI.Put(header, brand, 0, 0);
             UI.Put(header, UI.Text("便签列表", 20, UI.Ink, true), 0, 1);
-            var newNote = UI.Button("＋ 新建", "新建便签 (Ctrl+N)", () => app.Create(this), 72, 31);
+            newNote = UI.Button("＋ 新建", "新建便签 (Ctrl+N)", () => app.Create(this), 72, 31);
             newNote.Background = UI.Lime;
             newNote.Foreground = UI.DarkInk;
             newNote.FontWeight = FontWeights.SemiBold;
@@ -85,7 +85,6 @@ namespace DeskNotes
             empty = UI.Text("还没有便签。点击「新建」开始。", 14, UI.Muted);
             empty.HorizontalAlignment = HorizontalAlignment.Center;
             empty.TextWrapping = TextWrapping.Wrap;
-            empty.IsHitTestVisible = false;
             body.Children.Add(empty);
             UI.Put(root, body, 2);
 
@@ -118,6 +117,8 @@ namespace DeskNotes
         {
             var stack = new StackPanel { Width = 163, Margin = new Thickness(7) };
             AddMenuAction(stack, "打开 TXT / Markdown…", () => app.Import(this));
+            AddMenuAction(stack, "设置工作目录…", () => app.ChooseDataDirectory(this));
+            AddMenuAction(stack, "打开工作目录", () => app.OpenDataDirectory(this));
             AddMenuAction(stack, "开源许可证…", ShowLicenses);
             AddMenuAction(stack, "退出桌面便签", () => app.Quit(this));
             menu = new Popup { PlacementTarget = anchor, Placement = PlacementMode.Bottom, HorizontalOffset = -138,
@@ -148,6 +149,10 @@ namespace DeskNotes
             count.Text = app.Notes.Count + " 张便签  ·  " + shown + " 张显示中";
             showAll.IsEnabled = shown < app.Notes.Count;
             hideAll.IsEnabled = shown > 0;
+            newNote.IsEnabled = app.WorkspaceError == null;
+            empty.Text = app.WorkspaceError == null ? "还没有便签。点击「新建」开始。" :
+                "暂时无法加载工作目录。\n请检查同步后，重新打开应用或在「…」中选择目录。";
+            empty.ToolTip = app.WorkspaceError;
             empty.Visibility = app.Notes.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             exportPdf.IsEnabled = exportMarkdown.IsEnabled = !exporting && app.Notes.Count > 0;
             foreach (var removed in rows.Keys.Where(note => !app.Notes.Contains(note)).ToArray()) {

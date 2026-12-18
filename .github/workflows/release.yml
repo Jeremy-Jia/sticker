@@ -24,4 +24,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create $env:RELEASE_TAG ./dist/DeskNotes.exe --verify-tag --title "桌面便签 $env:RELEASE_TAG" --notes "下载 DeskNotes.exe 后双击运行。PDF 导出使用本机的 Microsoft Edge 或 Google Chrome。" --generate-notes
+          gh release create $env:RELEASE_TAG ./dist/DeskNotes.exe --verify-tag --title "桌面便签 $env:RELEASE_TAG" --notes-from-tag

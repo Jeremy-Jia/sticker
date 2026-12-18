@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Shell;
@@ -169,6 +170,12 @@ namespace DeskNotes
                     window.DragMove();
                 }
             };
+        }
+
+        internal sealed class DialogOwner : System.Windows.Forms.IWin32Window
+        {
+            internal DialogOwner(Window owner) { Handle = new WindowInteropHelper(owner).Handle; }
+            public IntPtr Handle { get; private set; }
         }
     }
 }
