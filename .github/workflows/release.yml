@@ -1,0 +1,27 @@
+name: Publish Windows release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Build portable EXE
+        shell: pwsh
+        run: ./build.ps1
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release create $env:RELEASE_TAG ./dist/DeskNotes.exe --verify-tag --title "桌面便签 $env:RELEASE_TAG" --notes "下载 DeskNotes.exe 后双击运行。PDF 导出使用本机的 Microsoft Edge 或 Google Chrome。" --generate-notes
